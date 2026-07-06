@@ -1,0 +1,71 @@
+//@version=5
+indicator("Demand & Supply Zones", shorttitle="D&S Zones", overlay=true, max_boxes_count=500)
+
+// ── Inputs ──────────────────────────────────────────────────────────────
+pivotLen         = input.int(10, "Pivot Lookback Length", minval=2, tooltip="Bars required on each side to confirm a swing high/low. Smaller = more frequent, tighter zones. Larger = fewer, more significant zones.")
+zoneMaxCount     = input.int(6, "Max Zones Per Side", minval=1, maxval=20)
+mitigateMode     = input.string("Wick", "Mitigation Touch", options=["Wick", "Close"], tooltip="Wick: a zone is mitigated as soon as price wicks back into it. Close: a zone is mitigated only once price closes back into it.")
+removeOnMitigate = input.bool(false, "Delete Zone Once Mitigated")
+showLabels       = input.bool(true, "Show Zone Labels")
+
+demandColor      = input.color(color.new(color.teal, 75), "Demand Zone Fill", group="Style")
+demandBorder     = input.color(color.new(color.teal, 0),  "Demand Zone Border", group="Style")
+supplyColor      = input.color(color.new(color.red, 75),  "Supply Zone Fill", group="Style")
+supplyBorder     = input.color(color.new(color.red, 0),   "Supply Zone Border", group="Style")
+mitigatedFill    = input.int(92, "Mitigated Zone Fill Transparency", minval=0, maxval=100, group="Style")
+
+// ── State ───────────────────────────────────────────────────────────────
+var box[]  demandBoxes = array.new_box()
+var box[]  supplyBoxes = array.new_box()
+var bool[] demandMit   = array.new_bool()
+var bool[] supplyMit   = array.new_bool()
+
+// ── Helpers ─────────────────────────────────────────────────────────────
+trimZones(array<box> boxArr, array<bool> mitArr) =>
+    if array.size(boxArr) > zoneMaxCount
+        box.delete(array.shift(boxArr))
+        array.shift(mitArr)
+
+updateZones(array<box> boxArr, array<bool> mitArr, bool isDemand) =>
+    for i = 0 to array.size(boxArr) - 1
+        b = array.get(boxArr, i)
+        if not array.get(mitArr, i)
+            top = box.get_top(b)
+            bottom = box.get_bottom(b)
+            box.set_right(b, bar_index)
+            touched = mitigateMode == "Wick" ? (isDemand ? low <= top : high >= bottom) : (isDemand ? close <= top : close >= bottom)
+            if touched
+                array.set(mitArr, i, true)
+                if removeOnMitigate
+                    box.delete(b)
+                else
+                    box.set_bgcolor(b, color.new(color.gray, mitigatedFill))
+                    box.set_border_color(b, color.new(color.gray, 40))
+
+// ── Pivot detection (confirmed `pivotLen` bars after the swing forms) ────
+pivLow  = ta.pivotlow(low, pivotLen, pivotLen)
+pivHigh = ta.pivothigh(high, pivotLen, pivotLen)
+
+if not na(pivLow)
+    pivotBar = bar_index - pivotLen
+    newBox = box.new(left=pivotBar, top=high[pivotLen], bottom=low[pivotLen], right=bar_index,
+         bgcolor=demandColor, border_color=demandBorder, border_width=1, extend=extend.none,
+         text=showLabels ? "Demand" : "", text_size=size.tiny, text_color=demandBorder,
+         text_valign=text.align_bottom, text_halign=text.align_center)
+    array.push(demandBoxes, newBox)
+    array.push(demandMit, false)
+    trimZones(demandBoxes, demandMit)
+
+if not na(pivHigh)
+    pivotBar = bar_index - pivotLen
+    newBox = box.new(left=pivotBar, top=high[pivotLen], bottom=low[pivotLen], right=bar_index,
+         bgcolor=supplyColor, border_color=supplyBorder, border_width=1, extend=extend.none,
+         text=showLabels ? "Supply" : "", text_size=size.tiny, text_color=supplyBorder,
+         text_valign=text.align_top, text_halign=text.align_center)
+    array.push(supplyBoxes, newBox)
+    array.push(supplyMit, false)
+    trimZones(supplyBoxes, supplyMit)
+
+// ── Extend / mitigate on every bar ────────────────────────────────────────
+updateZones(demandBoxes, demandMit, true)
+updateZones(supplyBoxes, supplyMit, false)
